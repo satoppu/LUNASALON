@@ -5,9 +5,9 @@
 //
 // ターミナルでは日本語が文字化けすることがあるため、--email を付けるとメールで送る。
 // Usage:
-//   node scripts/campaignReport.js                      # Asteria・火金・2026-10-14〜12-26 の既定値
+//   node scripts/campaignReport.js                      # Asteria・火金・2026-10-14〜2027-03-31 の既定値
 //   node scripts/campaignReport.js --email
-//   node scripts/campaignReport.js --store Asteria --weekdays 火,金 --start 2026-10-14 --end 2026-12-26
+//   node scripts/campaignReport.js --store Asteria --weekdays 火,金 --start 2026-10-14 --end 2027-03-31
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,7 +26,7 @@ const argValue = (name, fallback) => (args.includes(name) ? args[args.indexOf(na
 const store = argValue("--store", "Asteria");
 const targetDays = new Set(argValue("--weekdays", "火,金").split(","));
 const start = argValue("--start", "2026-10-14");
-const end = argValue("--end", "2026-12-26");
+const end = argValue("--end", "2027-03-31");
 const BASELINE_DAYS = 56;
 
 const shiftDays = (iso, days) => new Date(new Date(`${iso}T00:00:00Z`).getTime() + days * 86400000).toISOString().slice(0, 10);
