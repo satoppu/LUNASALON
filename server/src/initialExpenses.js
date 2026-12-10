@@ -153,7 +153,7 @@ export const INITIAL_EXPENSES = [
   { date: "2026-11-27", category: "通信費", store: null, amount: 9953, description: "楽天モバイル(Wifi)", source: "bank" },
   { date: "2026-11-27", category: "家賃", store: "Bellezza", amount: 72930, description: "ヤチントウ(家賃)", source: "bank" },
   { date: "2026-11-27", category: "家賃", store: "Forest", amount: 72930, description: "ヤチントウ(家賃)", source: "bank" },
-  { date: "2026-11-30", category: "家賃", store: "Asteria", amount: 64300, description: "オーナーズワン(家賃)", source: "bank" },
+  { date: "2026-11-30", category: "家賃", store: "Asteria", amount: 57700, description: "オーナーズワン(家賃)", source: "bank" },
   { date: "2026-11-30", category: "家賃", store: "Asteria", amount: 12000, description: "エイビイシー(駐車場代)", source: "bank" },
   { date: "2026-11-30", category: "支払手数料", store: null, amount: 154, description: "フリコミ　テスウリヨウ", source: "bank" },
   { date: "2026-01-24", category: "システム利用料", store: null, amount: 980, description: "ヨヤクル(予約サイト)", source: "card_rakuten" },

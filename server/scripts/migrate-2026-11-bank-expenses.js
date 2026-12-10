@@ -3,6 +3,9 @@
 // (initialExpenses.jsへの追記と同じ内容)。
 // 楽天カードの引き落とし(明細の各行を別に登録済み)・カブアンド(個人の投資)・
 // 売上の入金は経費ではないため含めない。12/9の京葉ガス(11月分)は12月に登録する。
+// 11/1〜11/10は経費の出金がなかった(入金のみ)。
+// オーナーズワンは64,300円が振り込まれているが、家賃は57,700円(差額は誤り)のため
+// 57,700円で登録する。最初の版で64,300円の行を追加済みの場合は57,700円に直す。
 // 各行は同じ内容(date/category/amount/source/description/store)の行が既に
 // あればスキップするため、誤って2回実行しても重複しない。
 //
@@ -19,7 +22,7 @@ const INSERTS = [
   { date: "2026-11-27", category: "通信費", store: null, amount: 9953, description: "楽天モバイル(Wifi)", source: "bank" },
   { date: "2026-11-27", category: "家賃", store: "Bellezza", amount: 72930, description: "ヤチントウ(家賃)", source: "bank" },
   { date: "2026-11-27", category: "家賃", store: "Forest", amount: 72930, description: "ヤチントウ(家賃)", source: "bank" },
-  { date: "2026-11-30", category: "家賃", store: "Asteria", amount: 64300, description: "オーナーズワン(家賃)", source: "bank" },
+  { date: "2026-11-30", category: "家賃", store: "Asteria", amount: 57700, description: "オーナーズワン(家賃)", source: "bank" },
   { date: "2026-11-30", category: "家賃", store: "Asteria", amount: 12000, description: "エイビイシー(駐車場代)", source: "bank" },
   { date: "2026-11-30", category: "支払手数料", store: null, amount: 154, description: "フリコミ　テスウリヨウ", source: "bank" },
 ];
@@ -33,7 +36,18 @@ const doInsert = db.prepare(
   `INSERT INTO expenses (date, category, store, amount, description, source) VALUES (?, ?, ?, ?, ?, ?)`
 );
 
-const checks = INSERTS.map((e) => ({ e, existing: findDup.get(e.date, e.category, e.amount, e.source, e.description, e.store) }));
+// 最初の版で登録したオーナーズワン64,300円の行(あれば57,700円に直す)
+const FIX = { date: "2026-11-30", category: "家賃", store: "Asteria", from: 64300, to: 57700, description: "オーナーズワン(家賃)", source: "bank" };
+const fixRow = findDup.get(FIX.date, FIX.category, FIX.from, FIX.source, FIX.description, FIX.store);
+const doFix = db.prepare(`UPDATE expenses SET amount = ? WHERE id = ?`);
+if (fixRow) console.log(`${FIX.date} "${FIX.description}" ¥${FIX.from} → ¥${FIX.to} に修正`);
+const isFixTarget = (e) =>
+  e.date === FIX.date && e.category === FIX.category && e.amount === FIX.to && e.source === FIX.source && e.description === FIX.description && e.store === FIX.store;
+
+const checks = INSERTS.map((e) => ({
+  e,
+  existing: findDup.get(e.date, e.category, e.amount, e.source, e.description, e.store) || (fixRow && isFixTarget(e) ? fixRow : undefined),
+}));
 for (const { e, existing } of checks) {
   console.log(`${e.date} ${e.category} ¥${e.amount} "${e.description}"(${e.store || "店舗未指定"}) — ${existing ? "既にあり(スキップ)" : "新規"}`);
 }
@@ -45,6 +59,10 @@ if (!apply) {
 
 db.exec("BEGIN");
 try {
+  if (fixRow) {
+    doFix.run(FIX.to, fixRow.id);
+    console.log("オーナーズワンを57,700円に直しました。");
+  }
   let inserted = 0;
   for (const { e, existing } of checks) {
     if (existing) continue;
