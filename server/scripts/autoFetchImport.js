@@ -139,11 +139,52 @@ async function login(page) {
   await idInput.fill(YOYAKUL_ID);
   await passwordInput.fill(YOYAKUL_PASSWORD);
   await submitLogin(page, form, passwordInput);
-  await page.waitForLoadState("networkidle");
+  // ログイン後に確認画面(/owner/turnstile)が出ると、その画面は確認のための通信を
+  // 続けるため "networkidle" にならない。画面の読み込み完了("load")までを待つ。
+  await page.waitForURL((u) => !u.pathname.endsWith("/login"), { timeout: 30000 }).catch(() => {});
+  await page.waitForLoadState("load");
   if (DEBUG) await shot(page, "02-after-login");
 
   if (page.url().includes("/login")) {
     throw new Error("ログインに失敗しました(ログイン画面のまま)。IDまたはPASSWORDを確認してください。");
+  }
+  await continueAfterTurnstile(page);
+  await page.waitForLoadState("networkidle");
+}
+
+// 2026/12からよやクルProはログイン後に「認証しています」画面(/owner/turnstile、
+// CloudflareのTurnstile)を挟むようになった。人がブラウザで開いたときと同じく、
+// 確認欄が自分で「成功しました!」になるのを待ち、なったら「認証して送信」を押す。
+// 確認欄そのものを操作したり、自動の操作だと分からないように細工したりはしない
+// (確認画面は自動の操作を見分けるための仕組みのため)。成功にならなければ
+// 分かりやすいメッセージで止め、手での取り込みに切り替えてもらう。
+const TURNSTILE_WAIT_MS = 60 * 1000;
+async function continueAfterTurnstile(page) {
+  if (!page.url().includes("/turnstile")) return;
+  if (DEBUG) await shot(page, "02b-turnstile");
+  const passed = await page
+    .waitForFunction(
+      () => Array.from(document.querySelectorAll('input[name="cf-turnstile-response"]')).some((el) => el.value),
+      null,
+      { timeout: TURNSTILE_WAIT_MS }
+    )
+    .then(() => true)
+    .catch(() => false);
+  if (!passed) {
+    throw new Error(
+      "よやクルProのログイン後の確認画面(Cloudflare Turnstile)が自動では「成功」になりませんでした。" +
+        "今日の分は、よやクルProの「売り上げ情報」からzipをダウンロードし、ダッシュボードの「インポート」から取り込んでください。"
+    );
+  }
+  if (DEBUG) await shot(page, "02c-turnstile-passed");
+  const button = page.getByRole("button", { name: "認証して送信" }).or(page.getByText("認証して送信", { exact: true })).first();
+  await button.click();
+  await page.waitForURL((u) => !u.pathname.includes("/turnstile"), { timeout: 30000 }).catch(() => {});
+  await page.waitForLoadState("load");
+  if (DEBUG) await shot(page, "02d-after-turnstile");
+  if (page.url().includes("/turnstile")) {
+    const message = (await page.locator("body").innerText().catch(() => "")).split("\n").find((l) => /エラー/.test(l)) || "";
+    throw new Error(`よやクルProの確認画面から先に進めませんでした。${message}`);
   }
 }
 
