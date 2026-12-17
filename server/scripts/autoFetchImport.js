@@ -24,7 +24,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
 import { importFileBuffer } from "../src/importFileBuffer.js";
 import { sendResultEmail } from "../src/notifyEmail.js";
 import { getNewBookingsDaily, getNewCustomersOnDate } from "../src/newBookingsDaily.js";
@@ -46,10 +45,6 @@ const YOYAKUL_PASSWORD = process.env.YOYAKUL_PASSWORD;
 const DEBUG = process.argv.includes("--debug");
 const DEBUG_DIR = path.join(__dirname, "debug-shots");
 
-if (!YOYAKUL_ID || !YOYAKUL_PASSWORD) {
-  console.error("server/.env に YOYAKUL_ID / YOYAKUL_PASSWORD を設定してください(server/.env.example を参照)。");
-  process.exit(1);
-}
 
 async function shot(page, label) {
   fs.mkdirSync(DEBUG_DIR, { recursive: true });
@@ -334,78 +329,36 @@ async function fetchFromYoyakul(browser) {
   }
 }
 
+// 2026/12/17、よやクルProの画面に「ボット操作または異常なアクセスが検知された
+// ため、このアカウントのすべての操作が監視されています。ボット操作は利用規約
+// 違反となります。直ちに中止してください」と表示された。よやクルProへの自動の
+// ログイン・ダウンロード(fetchFromYoyakul)は行わない。よやクルProの売上は、
+// 人が「売り上げ情報」からzipをダウンロードし、ダッシュボードの「インポート」で
+// 取り込む。毎朝のこのスクリプトは、予約メールの取り込み・LINEの記録・前日の
+// まとめメールだけを行う。
+const YOYAKUL_MANUAL_NOTE =
+  "よやクルProの予約データは自動では取り込んでいません(よやクルProがボット操作を禁止しているため)。\n" +
+  "よやクルProの「売り上げ情報」からzipをダウンロードし、ダッシュボードの「インポート」から取り込んでください。\n" +
+  "取り込むまでは、上のまとめに自社サイトの新しい予約が入りません。";
+
 async function main() {
-  // 前回の失敗時の画面が今回のメールに添付されないよう、最初に消しておく。
-  fs.rmSync(ERROR_SHOT, { force: true });
   const emailSection = await runPlatformEmails();
-  // LINEの友だち数(未設定なら空)。取れなくても取り込みは続ける。
+  // LINEの友だち数(未設定なら空)。取れなくても続ける。
   const lineSection = await updateLineStats().catch((err) => `\n\nLINE：取得できませんでした(${err.message})`);
   // ブロック・友だち追加した方の名前(LINEの表示名)。
   const lineFollowersSection = await updateLineFollowers().catch((err) => `\nLINEブロック：取得できませんでした(${err.message})`);
-  // Uses the machine's own installed Google Chrome ("channel: chrome")
-  // rather than Playwright's bundled Chromium: the VPS runs Ubuntu 20.04
-  // (past its official support window), which Playwright's own browser
-  // installer now refuses to target at all — even without --with-deps.
-  // A real Chrome .deb install sidesteps that check entirely.
-  const browser = await chromium.launch({ channel: "chrome", headless: true, slowMo: DEBUG ? 200 : 0 });
-  try {
-    let downloaded;
-    for (let attempt = 1; ; attempt++) {
-      try {
-        downloaded = await fetchFromYoyakul(browser);
-        break;
-      } catch (err) {
-        if (attempt >= MAX_ATTEMPTS) throw err;
-        console.error(new Date().toISOString(), `よやクルProの取得に失敗(${attempt}回目)。${RETRY_DELAY_MS / 60000}分後にやり直します:`, err.message);
-        await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
-      }
-    }
-    const { buffer, filename, registrations } = downloaded;
-
-    const result = importFileBuffer(buffer, filename);
-    console.log(new Date().toISOString(), JSON.stringify(result));
-    if (result.error) {
-      process.exitCode = 1;
-      // 原因調査用に、取り込めなかったファイルを残す(debug-shots/ はgit管理外)。
-      fs.mkdirSync(DEBUG_DIR, { recursive: true });
-      const savedPath = path.join(DEBUG_DIR, `failed-${new Date().toISOString().slice(0, 10)}-${filename}`);
-      fs.writeFileSync(savedPath, buffer);
-      await sendResultEmail({
-        subject: "【LUNA】自動取り込み失敗",
-        text: `よやクルProからの自動取り込みでエラーが発生しました。\n\n${result.error}\n\nダウンロードしたファイル: ${savedPath}` + emailSection,
-      }).catch((e) => console.error("メール通知に失敗しました:", e.message));
-    } else {
-      await sendResultEmail({
-        subject: "【LUNA】自動取り込み成功",
-        text:
-          // 順番: 前日のまとめ → スペースマーケット → インスタベース → よやクルProの取り込み結果
-          formatDailySummary(registrations, lineSection + lineFollowersSection) +
-          `\n\n${DASHBOARD_DAILY_URL}` +
-          emailSection +
-          `\n\n----------------\n\n` +
-          `よやクルProからの自動取り込みが完了しました。\n\n` +
-          `新規登録: ${result.inserted}件\n` +
-          `更新: ${result.updated}件\n` +
-          `重複スキップ: ${result.duplicates}件\n` +
-          `期間対象外スキップ: ${result.skipped}件\n` +
-          `解析不能スキップ: ${result.skippedUnparseable}件\n` +
-          `解決不能/不正: ${result.unresolvedOrBad}件`,
-      }).catch((e) => console.error("メール通知に失敗しました:", e.message));
-    }
-  } catch (err) {
-    console.error(new Date().toISOString(), "自動取り込みに失敗しました:", err.message);
+  await sendResultEmail({
+    subject: "【LUNA】毎朝のまとめ",
+    text:
+      formatDailySummary(null, lineSection + lineFollowersSection) +
+      `\n\n${DASHBOARD_DAILY_URL}` +
+      emailSection +
+      `\n\n----------------\n\n` +
+      YOYAKUL_MANUAL_NOTE,
+  }).catch((e) => {
+    console.error("メール通知に失敗しました:", e.message);
     process.exitCode = 1;
-    await sendResultEmail({
-      subject: "【LUNA】自動取り込み失敗",
-      text:
-        `よやクルProからの自動取り込みが失敗しました(${MAX_ATTEMPTS}回試しました)。\n\n${err.message}\n\n` +
-        `失敗時の画面を添付しています。` +
-        emailSection,
-      attachments: fs.existsSync(ERROR_SHOT) ? [{ filename: "error.png", path: ERROR_SHOT }] : undefined,
-    }).catch((e) => console.error("メール通知に失敗しました:", e.message));
-  } finally {
-    await browser.close();
-  }
+  });
 }
 
 main();
