@@ -1,11 +1,11 @@
-// 予約サイト(スペースマーケット・インスタベース)の通知メールを手動で取り込む。
+// 予約サイト(スペースマーケット・インスタベース)の通知メールと、よやクルProの売上レポートのメールを手動で取り込む。
 // 毎朝の autoFetchImport.js でも自動で実行される。
 //
 // Usage:
 //   node scripts/importEmails.js --dry-run                       # DBは変えず、読み取り結果を表示
 //   node scripts/importEmails.js                                 # 反映する
 //   node scripts/importEmails.js --days 30                       # 何日前のメールまで見るか(既定14)
-//   node scripts/importEmails.js --source instabase              # 取り込み元を1つに絞る(spacemarket / instabase)
+//   node scripts/importEmails.js --source instabase              # 取り込み元を1つに絞る(spacemarket / instabase / yoyakul)
 //   node scripts/importEmails.js --baseline --days 60 --source instabase
 //                                                                # 導入時に一度だけ: 今あるメールは反映せず処理済みにする
 //   node scripts/importEmails.js --retry-failed                  # 反映できなかったメール(【要確認】)をもう一度処理する
@@ -35,7 +35,7 @@ if (only && !EMAIL_SOURCES.some((s) => s.key === only)) {
 }
 const targets = configuredSources().filter((s) => !only || s.key === only);
 if (targets.length === 0) {
-  console.error("server/.env にメールの設定(SPACEMARKET_IMAP_* または INSTABASE_IMAP_*)がありません。");
+  console.error("server/.env にメールの設定(SPACEMARKET_IMAP_* / INSTABASE_IMAP_* / YOYAKUL_IMAP_*)がありません。");
   process.exit(1);
 }
 

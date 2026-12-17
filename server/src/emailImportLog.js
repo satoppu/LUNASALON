@@ -7,7 +7,7 @@ export function toISODateJST(date) {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(date);
 }
 
-const isProcessed = (messageId) => Boolean(db.prepare(`SELECT 1 FROM email_import_log WHERE message_id = ?`).get(messageId));
+export const isProcessed = (messageId) => Boolean(db.prepare(`SELECT 1 FROM email_import_log WHERE message_id = ?`).get(messageId));
 
 function log(source, messageId, receivedDate, kind, bookingId, summary, ok) {
   db.prepare(
@@ -56,4 +56,12 @@ export function markEmailBaseline(source, { messageId, subject, text, date }, pa
   if (isProcessed(messageId)) return false;
   log(source, messageId, date ? toISODateJST(date) : getTodayISO(), "baseline", parse({ subject, text }).bookingId, `導入前のメール(反映せず): ${subject}`);
   return true;
+}
+
+/**
+ * 解析・反映を呼び出し側で済ませたメールを「処理済み」として記録する
+ * (よやクルProの売上レポートのように、反映が自前のトランザクションを使う場合)。
+ */
+export function recordEmail(source, { messageId, date }, kind, summary, ok) {
+  log(source, messageId, date ? toISODateJST(date) : getTodayISO(), kind, null, summary, ok);
 }

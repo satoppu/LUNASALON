@@ -4,12 +4,15 @@
 // 必要な設定(server/.env)。設定されていない取り込み元は何もしない。
 //   スペースマーケット(info@lunasalon.jp):  SPACEMARKET_IMAP_HOST / _USER / _PASSWORD
 //   インスタベース(info@lunasalon.jp):     INSTABASE_IMAP_HOST / _USER / _PASSWORD
+//   よやクルPro(info@lunasalon.jp):       YOYAKUL_IMAP_HOST / _USER / _PASSWORD
+//     (未設定なら SPACEMARKET_IMAP_* を使う。どちらも info@lunasalon.jp に届くため)
 //   (任意で *_IMAP_PORT、既定993)
 import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import db from "./db.js";
 import { getTodayISO, PENDING_STATUS } from "./config.js";
-import { processEmailOnce, markEmailBaseline } from "./emailImportLog.js";
+import { processEmailOnce, markEmailBaseline, isProcessed, recordEmail } from "./emailImportLog.js";
+import { describeYoyakulReport, importYoyakulReport } from "./yoyakulReportEmail.js";
 import { parseSpaceMarketEmail, applySpaceMarketEmail } from "./spaceMarketEmail.js";
 import { parseInstabaseEmail, applyInstabaseEmail } from "./instabaseEmail.js";
 
@@ -18,14 +21,19 @@ const LOOKBACK_DAYS = 14;
 export const EMAIL_SOURCES = [
   { key: "spacemarket", label: "スペースマーケット", env: "SPACEMARKET_IMAP", from: "spacemarket.com", parse: parseSpaceMarketEmail, apply: applySpaceMarketEmail },
   { key: "instabase", label: "インスタベース", env: "INSTABASE_IMAP", from: "instabase.jp", parse: parseInstabaseEmail, apply: applyInstabaseEmail },
+  // よやクルProが毎晩1時ごろ送ってくる「売上レポートのお知らせ」(zip添付)。
+  // よやクルProのサイトには自動でアクセスしない(ボット操作は利用規約違反のため)。
+  { key: "yoyakul", label: "よやクルPro(売上レポート)", env: "YOYAKUL_IMAP", fallbackEnv: "SPACEMARKET_IMAP", from: "yoyakul.com", attachments: true },
 ];
 
 function configFor(source) {
-  const host = process.env[`${source.env}_HOST`];
-  const user = process.env[`${source.env}_USER`];
-  const pass = process.env[`${source.env}_PASSWORD`];
-  if (!host || !user || !pass) return null;
-  return { host, user, pass, port: Number(process.env[`${source.env}_PORT`]) || 993 };
+  for (const env of [source.env, source.fallbackEnv].filter(Boolean)) {
+    const host = process.env[`${env}_HOST`];
+    const user = process.env[`${env}_USER`];
+    const pass = process.env[`${env}_PASSWORD`];
+    if (host && user && pass) return { host, user, pass, port: Number(process.env[`${env}_PORT`]) || 993 };
+  }
+  return null;
 }
 
 export const configuredSources = () => EMAIL_SOURCES.filter((s) => configFor(s));
@@ -46,6 +54,7 @@ async function fetchMessages(source, lookbackDays) {
         subject: parsed.subject || "",
         text: parsed.text || "",
         date: parsed.date || null,
+        attachments: source.attachments ? (parsed.attachments || []).map((a) => ({ filename: a.filename || "", contentType: a.contentType, content: a.content })) : [],
       });
     }
   } finally {
@@ -61,6 +70,7 @@ async function fetchMessages(source, lookbackDays) {
  * baseline: 反映せず「処理済み」の印だけ付ける(導入時に一度だけ。手入力・CSV取り込み済みの過去分との二重登録を防ぐ)。
  */
 async function importFromSource(source, { lookbackDays, dryRun, baseline }) {
+  if (source.key === "yoyakul") return importYoyakulReports(source, { lookbackDays, dryRun });
   const lines = [];
   const problems = [];
   for (const m of await fetchMessages(source, lookbackDays)) {
@@ -76,6 +86,34 @@ async function importFromSource(source, { lookbackDays, dryRun, baseline }) {
     const r = processEmailOnce(source.key, m, source.parse, source.apply);
     if (r.skipped || r.silent) continue;
     (r.ok ? lines : problems).push(r.summary);
+  }
+  return { lines, problems };
+}
+
+// よやクルProの売上レポートは、添付のzipを手動の「インポート」と同じ処理で取り込む。
+// 取り込み(upsert)は何度やっても同じ結果になるため、導入時の「処理済みの印」は不要。
+// 取り込めなかったメールは記録しないので、直した後の朝に自動でもう一度試される
+// (メールを見に行くのは直近14日分)。
+async function importYoyakulReports(source, { lookbackDays, dryRun }) {
+  const lines = [];
+  const problems = [];
+  for (const m of await fetchMessages(source, lookbackDays)) {
+    if (dryRun) {
+      lines.push(describeYoyakulReport(m));
+      continue;
+    }
+    if (isProcessed(m.messageId)) continue;
+    const r = importYoyakulReport(m);
+    if (r.ignored) {
+      recordEmail(source.key, m, "ignored", r.summary, true);
+      continue;
+    }
+    if (r.ok) {
+      recordEmail(source.key, m, "sales_report", r.summary, true);
+      lines.push(r.summary);
+    } else {
+      problems.push(r.summary);
+    }
   }
   return { lines, problems };
 }
